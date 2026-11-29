@@ -1,5 +1,6 @@
 # Python
 .venv/
+venv/
 __pycache__/
 *.pyc
 
@@ -10,7 +11,7 @@ node_modules/
 dist/
 build/
 
-# AI Files
+# Logs and AI memory
 chat_log.jsonl
 memory_facts.json
 pending_research.json
@@ -21,5 +22,10 @@ pending_research.json
 .env.production
 secrets.json
 
-# VS Code
+# IDE
 .vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
