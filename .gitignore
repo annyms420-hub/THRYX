@@ -16,6 +16,12 @@ chat_log.jsonl
 memory_facts.json
 pending_research.json
 
+# THRYX Memory Files
+backend/knowledge.json
+backend/chat_log.jsonl
+backend/memory_facts.json
+backend/pending_research.json
+
 # Secrets
 .env
 .env.local
