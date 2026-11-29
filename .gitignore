@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+**/node_modules/
+
+dist/
+build/
+
+# AI Files
+chat_log.jsonl
+memory_facts.json
+pending_research.json
+
+# Secrets
+.env
+.env.local
+.env.production
+secrets.json
+
+# VS Code
+.vscode/

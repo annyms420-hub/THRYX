@@ -1,0 +1,66 @@
+const API_BASE = "http://127.0.0.1:8000";
+
+type Turn = { role: string; text: string };
+export type Agent = { key: string; name: string };
+export type Action = { tool: string; args: Record<string, unknown>; result: Record<string, unknown> };
+
+export async function agentChat(
+  message: string, history: Turn[], agent: string
+): Promise<{ reply: string; actions: Action[] }> {
+  const res = await fetch(`${API_BASE}/chat/agent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, history, agent }),
+  });
+  if (!res.ok) throw new Error(`Backend error: ${res.status}`);
+  return res.json();
+}
+
+export async function getAgents(): Promise<Agent[]> {
+  try {
+    const res = await fetch(`${API_BASE}/agents`);
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function addKnowledge(text: string): Promise<{ added: number; total: number }> {
+  const res = await fetch(`${API_BASE}/ingest`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error(`Backend error: ${res.status}`);
+  return res.json();
+}
+
+export async function addKnowledgeFile(file: File): Promise<{ added: number; total: number; source: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_BASE}/ingest-file`, { method: "POST", body: form });
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}));
+    throw new Error(e.error || `Backend error: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function knowledgeCount(): Promise<number> {
+  try {
+    const res = await fetch(`${API_BASE}/knowledge/count`);
+    const data = await res.json();
+    return data.total ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function checkHealth(): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/health`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

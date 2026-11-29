@@ -1,0 +1,426 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  Activity, BrainCircuit, ChevronRight, CircleDot, Cpu,
+  Database, Globe, HardDrive, Network, Radio, Search,
+  Settings, ShieldCheck, Users, Wifi, Zap, Bell, Terminal, Send, Plus
+} from 'lucide-react';
+import { agentChat, checkHealth, addKnowledge, addKnowledgeFile, knowledgeCount, getAgents } from './api';
+import type { Agent } from './api';
+import './App.css';
+
+function HolographicGlobe() {
+  const mountRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, mount.clientWidth / mount.clientHeight, 0.1, 100);
+    camera.position.z = 5;
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(mount.clientWidth, mount.clientHeight);
+    mount.appendChild(renderer.domElement);
+    const globe = new THREE.Group();
+    scene.add(globe);
+    globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.45, 48, 48),
+      new THREE.MeshBasicMaterial({ color: 0x087eac, wireframe: true, transparent: true, opacity: 0.48 })));
+    globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.42, 32, 32),
+      new THREE.MeshBasicMaterial({ color: 0x052b49, transparent: true, opacity: 0.18 })));
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.008, 8, 120),
+      new THREE.MeshBasicMaterial({ color: 0x00d9ff, transparent: true, opacity: 0.7 }));
+    ring1.rotation.x = 1.15; globe.add(ring1);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.95, 0.006, 8, 120),
+      new THREE.MeshBasicMaterial({ color: 0x087eac, transparent: true, opacity: 0.45 }));
+    ring2.rotation.x = 0.45; ring2.rotation.y = 0.7; globe.add(ring2);
+    const pts = new THREE.BufferGeometry();
+    const pos: number[] = [];
+    for (let i = 0; i < 450; i++) {
+      const phi = Math.acos(2 * Math.random() - 1);
+      const theta = Math.random() * Math.PI * 2;
+      pos.push(1.48 * Math.sin(phi) * Math.cos(theta), 1.48 * Math.sin(phi) * Math.sin(theta), 1.48 * Math.cos(phi));
+    }
+    pts.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    globe.add(new THREE.Points(pts, new THREE.PointsMaterial({ color: 0x00d9ff, size: 0.018, transparent: true, opacity: 0.8 })));
+    let frame = 0, animationId = 0;
+    const animate = () => {
+      animationId = requestAnimationFrame(animate);
+      globe.rotation.y += 0.0018;
+      globe.rotation.x = Math.sin(frame * 0.002) * 0.04;
+      ring1.rotation.z += 0.001; ring2.rotation.z -= 0.0007; frame += 1;
+      renderer.render(scene, camera);
+    };
+    animate();
+    const resize = () => {
+      if (!mount) return;
+      camera.aspect = mount.clientWidth / mount.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(mount.clientWidth, mount.clientHeight);
+    };
+    window.addEventListener('resize', resize);
+    return () => {
+      cancelAnimationFrame(animationId);
+      window.removeEventListener('resize', resize);
+      renderer.dispose();
+      if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
+    };
+  }, []);
+  return <div className="globe-canvas" ref={mountRef} />;
+}
+
+type Msg = { role: 'user' | 'thryx'; text: string };
+
+function ThryxChat({ agents }: { agents: Agent[] }) {
+  const [messages, setMessages] = useState<Msg[]>(() => {
+    try {
+      const saved = localStorage.getItem('thryx-chat');
+      if (saved) return JSON.parse(saved) as Msg[];
+    } catch { /* ignore */ }
+    return [{ role: 'thryx', text: 'THRYX online. Ano ang maitutulong ko?' }];
+  });
+  const [agent, setAgent] = useState<string>(() => localStorage.getItem('thryx-agent') || 'commander');
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, busy]);
+  useEffect(() => { try { localStorage.setItem('thryx-chat', JSON.stringify(messages)); } catch { /* ignore */ } }, [messages]);
+  useEffect(() => { try { localStorage.setItem('thryx-agent', agent); } catch { /* ignore */ } }, [agent]);
+
+  const clearChat = () => {
+    setMessages([{ role: 'thryx', text: 'THRYX online. Ano ang maitutulong ko?' }]);
+    try { localStorage.removeItem('thryx-chat'); } catch { /* ignore */ }
+  };
+
+  const send = async () => {
+    const text = input.trim();
+    if (!text || busy) return;
+    const history = messages;
+    setInput('');
+    setMessages((m) => [...m, { role: 'user', text }, { role: 'thryx', text: '' }]);
+    setBusy(true);
+    try {
+      const r = await agentChat(text, history, agent);
+      let out = r.reply || '';
+      if (r.actions && r.actions.length) {
+        const log = r.actions.map((a) => `⚙️ ${a.tool}(${JSON.stringify(a.args)}) → ${JSON.stringify(a.result)}`).join('\n');
+        out = out ? `${out}\n\n${log}` : log;
+      }
+      setMessages((m) => { const c = [...m]; c[c.length - 1] = { role: 'thryx', text: out }; return c; });
+    } catch {
+      setMessages((m) => { const c = [...m]; c[c.length - 1] = { role: 'thryx', text: '[Hindi maabot ang backend. Nakatakbo ba ang Flask server sa port 8000?]' }; return c; });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeName = agents.find((a) => a.key === agent)?.name || 'THRYX Commander';
+
+  const S: Record<string, React.CSSProperties> = {
+    panel: { marginTop: 22, background: 'rgba(5,24,41,0.55)', border: '1px solid rgba(0,217,255,0.18)', borderRadius: 16, padding: 20, backdropFilter: 'blur(6px)' },
+    head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+    title: { fontSize: 12, letterSpacing: 2, color: '#7fd4ff', fontWeight: 700 },
+    sub: { fontSize: 10, letterSpacing: 1.5, color: '#4a7fa0', marginTop: 2 },
+    tabs: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+    tab: { background: 'rgba(2,18,31,0.9)', border: '1px solid rgba(0,217,255,0.2)', color: '#9fd4ff', borderRadius: 999, padding: '6px 14px', cursor: 'pointer', fontSize: 12, fontWeight: 600 },
+    tabActive: { background: 'linear-gradient(135deg,#0a84c4,#00d9ff)', border: '1px solid transparent', color: '#02121f', borderRadius: 999, padding: '6px 14px', cursor: 'pointer', fontSize: 12, fontWeight: 700 },
+    log: { height: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 2px 10px' },
+    row: { display: 'flex', width: '100%' },
+    bubbleUser: { marginLeft: 'auto', maxWidth: '78%', background: 'linear-gradient(135deg,#0a84c4,#00d9ff)', color: '#02121f', padding: '10px 14px', borderRadius: '14px 14px 2px 14px', fontSize: 14, lineHeight: 1.5, fontWeight: 500 },
+    bubbleAI: { marginRight: 'auto', maxWidth: '82%', background: 'rgba(10,40,66,0.85)', color: '#d6f2ff', padding: '10px 14px', borderRadius: '14px 14px 14px 2px', fontSize: 14, lineHeight: 1.55, border: '1px solid rgba(0,217,255,0.15)', whiteSpace: 'pre-wrap' },
+    inputRow: { display: 'flex', gap: 10, marginTop: 14 },
+    input: { flex: 1, background: 'rgba(2,18,31,0.9)', border: '1px solid rgba(0,217,255,0.25)', borderRadius: 12, padding: '12px 16px', color: '#eaffff', fontSize: 14, outline: 'none' },
+    btn: { background: 'linear-gradient(135deg,#0a84c4,#00d9ff)', border: 'none', borderRadius: 12, padding: '0 18px', color: '#02121f', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 },
+    clear: { background: 'transparent', border: '1px solid rgba(0,217,255,0.3)', color: '#7fd4ff', borderRadius: 8, padding: '4px 10px', cursor: 'pointer', fontSize: 11 },
+  };
+
+  return (
+    <section style={S.panel}>
+      <div style={S.head}>
+        <div>
+          <div style={S.title}>THRYX CHAT</div>
+          <div style={S.sub}>{activeName.toUpperCase()} // qwen3.5:9b · ACTIONS ON</div>
+        </div>
+        <button onClick={clearChat} style={S.clear}>Clear</button>
+      </div>
+      <div style={S.tabs}>
+        {agents.map((a) => (
+          <button key={a.key} style={a.key === agent ? S.tabActive : S.tab} onClick={() => setAgent(a.key)}>{a.name}</button>
+        ))}
+      </div>
+      <div style={S.log}>
+        {messages.map((m, i) => (
+          <div key={i} style={S.row}>
+            <div style={m.role === 'user' ? S.bubbleUser : S.bubbleAI}>
+              {m.text || (busy ? `${activeName} is working…` : '')}
+            </div>
+          </div>
+        ))}
+        <div ref={endRef} />
+      </div>
+      <div style={S.inputRow}>
+        <input style={S.input} value={input}
+          placeholder={`Utusan si ${activeName}… (hal. "buksan mo ang notepad")`}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') send(); }}
+          disabled={busy} />
+        <button style={S.btn} onClick={send} disabled={busy}><Send size={16} /> Send</button>
+      </div>
+    </section>
+  );
+}
+
+function KnowledgePanel({ onChanged }: { onChanged: () => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const add = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true); setStatus('Idinadagdag…');
+    try {
+      const r = await addKnowledge(text);
+      setStatus(`Naidagdag! (${r.added} piraso — kabuuan: ${r.total})`);
+      setText(''); onChanged();
+    } catch { setStatus('Error — nakatakbo ba ang backend?'); }
+    finally { setBusy(false); }
+  };
+
+  const uploadFile = async (file: File) => {
+    setBusy(true); setStatus(`Binabasa ang ${file.name}…`);
+    try {
+      const r = await addKnowledgeFile(file);
+      setStatus(`Na-upload ang ${r.source}! (${r.added} piraso — kabuuan: ${r.total})`);
+      onChanged();
+    } catch (e) { setStatus(`Error: ${(e as Error).message}`); }
+    finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
+  };
+
+  const S: Record<string, React.CSSProperties> = {
+    panel: { marginTop: 22, background: 'rgba(5,24,41,0.55)', border: '1px solid rgba(155,100,255,0.18)', borderRadius: 16, padding: 20, backdropFilter: 'blur(6px)' },
+    head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+    title: { fontSize: 12, letterSpacing: 2, color: '#c3a5ff', fontWeight: 700 },
+    sub: { fontSize: 10, letterSpacing: 1.5, color: '#7a6ca0', marginTop: 2 },
+    area: { width: '100%', minHeight: 110, background: 'rgba(2,18,31,0.9)', border: '1px solid rgba(155,100,255,0.25)', borderRadius: 12, padding: '12px 16px', color: '#eaffff', fontSize: 14, outline: 'none', resize: 'vertical', boxSizing: 'border-box', fontFamily: 'inherit' },
+    row: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, gap: 12 },
+    status: { fontSize: 12, color: '#9fd4ff', flex: 1 },
+    buttons: { display: 'flex', gap: 10 },
+    fileBtn: { background: 'transparent', border: '1px solid rgba(155,100,255,0.4)', borderRadius: 12, padding: '10px 16px', color: '#c3a5ff', cursor: 'pointer', fontWeight: 600 },
+    addBtn: { background: 'linear-gradient(135deg,#7b4bc4,#9b64ff)', border: 'none', borderRadius: 12, padding: '10px 18px', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 },
+  };
+
+  return (
+    <section style={S.panel}>
+      <div style={S.head}>
+        <div>
+          <div style={S.title}>KNOWLEDGE CENTER</div>
+          <div style={S.sub}>FEED KNOWLEDGE TO THRYX</div>
+        </div>
+        <Database size={18} color="#c3a5ff" />
+      </div>
+      <textarea style={S.area} value={text}
+        placeholder="Idikit dito ang kaalaman na gusto mong matutunan ni THRYX…"
+        onChange={(e) => setText(e.target.value)} disabled={busy} />
+      <input type="file" ref={fileRef} accept=".pdf,.txt,.md" style={{ display: 'none' }}
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadFile(f); }} />
+      <div style={S.row}>
+        <span style={S.status}>{status}</span>
+        <div style={S.buttons}>
+          <button style={S.fileBtn} onClick={() => fileRef.current?.click()} disabled={busy}>Upload file</button>
+          <button style={S.addBtn} onClick={add} disabled={busy}><Plus size={16} /> {busy ? 'Saving…' : 'Add Knowledge'}</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const navigation = [
+  { label: 'Command Center', icon: Activity, active: true },
+  { label: 'AI Core', icon: BrainCircuit },
+  { label: 'AI Workforce', icon: Users },
+  { label: 'Knowledge Center', icon: Database },
+  { label: 'Cybersecurity', icon: ShieldCheck },
+  { label: 'Network Operations', icon: Network },
+  { label: 'System Monitor', icon: Cpu },
+];
+
+function App() {
+  const [online, setOnline] = useState(false);
+  const [kbCount, setKbCount] = useState(0);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const refreshKb = () => knowledgeCount().then(setKbCount);
+
+  useEffect(() => {
+    checkHealth().then(setOnline);
+    refreshKb();
+    getAgents().then(setAgents);
+    const id = setInterval(() => { checkHealth().then(setOnline); refreshKb(); }, 10000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon"><Zap size={25} /></div>
+          <div><h1>THRYX</h1><span>INTELLIGENCE SYSTEM</span></div>
+        </div>
+        <div className="nav-caption">MAIN SYSTEM</div>
+        <nav className="navigation">
+          {navigation.map(({ label, icon: Icon, active }) => (
+            <button className={`nav-item ${active ? 'active' : ''}`} key={label}>
+              <Icon size={18} /><span>{label}</span>{active && <span className="active-dot" />}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="connection-card">
+            <div className="connection-heading"><CircleDot size={13} /> SYSTEM CONNECTION</div>
+            <div className="connection-status">{online ? 'AI CORE ONLINE' : 'LOCAL ENVIRONMENT'}</div>
+            <div className="connection-note">{online ? 'THRYX brain connected' : 'THRYX prototype initialized'}</div>
+          </div>
+          <button className="nav-item"><Settings size={18} /><span>Settings</span></button>
+          <div className="sidebar-version">THRYX BUILD 0.7.0</div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div>
+            <div className="breadcrumb">THRYX <ChevronRight size={13} /> COMMAND CENTER</div>
+            <div className="page-title">Command Center</div>
+          </div>
+          <div className="topbar-right">
+            <div className="system-indicator"><span /> {online ? 'SYSTEM ONLINE' : 'BACKEND OFFLINE'}</div>
+            <button className="icon-button" aria-label="Notifications"><Bell size={18} /></button>
+            <div className="user-avatar">T</div>
+          </div>
+        </header>
+
+        <section className="welcome-row">
+          <div>
+            <div className="eyebrow">AUTONOMOUS INTELLIGENCE PLATFORM</div>
+            <h2>Welcome to <span>THRYX.</span></h2>
+            <p>Your personal intelligence command center.</p>
+          </div>
+          <div className="clock-card">
+            <div className="clock-label">LOCAL ENVIRONMENT</div>
+            <div className="clock-value">{online ? 'OPERATIONAL' : 'INITIALIZING'}</div>
+            <div className="clock-sub">{online ? 'AI CORE CONNECTED' : 'ALL SYSTEMS AWAITING CONFIGURATION'}</div>
+          </div>
+        </section>
+
+        <section className="stats-grid">
+          <div className="stat-card">
+            <div className="stat-icon cyan"><BrainCircuit /></div>
+            <div className="stat-label">AI CORE</div>
+            <div className="stat-value">{online ? 'ONLINE' : 'STANDBY'}</div>
+            <div className="stat-foot">{online ? 'qwen3.5:9b connected' : 'Local engine not connected'}</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon blue"><Users /></div>
+            <div className="stat-label">AI WORKFORCE</div>
+            <div className="stat-value">{agents.length} <small>AGENTS</small></div>
+            <div className="stat-foot">{agents.length > 0 ? 'Agents ready' : 'Awaiting deployment'}</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon purple"><Database /></div>
+            <div className="stat-label">KNOWLEDGE BASE</div>
+            <div className="stat-value">{kbCount} <small>CHUNKS</small></div>
+            <div className="stat-foot">{kbCount > 0 ? 'Knowledge stored locally' : 'Knowledge center empty'}</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon green"><ShieldCheck /></div>
+            <div className="stat-label">SECURITY STATUS</div>
+            <div className="stat-value">NOT SCANNED</div>
+            <div className="stat-foot">No security scan performed</div>
+          </div>
+        </section>
+
+        <section className="dashboard-grid">
+          <div className="panel globe-panel">
+            <div className="panel-heading">
+              <div>
+                <div className="panel-title">GLOBAL INTELLIGENCE</div>
+                <div className="panel-subtitle">HOLOGRAPHIC SYSTEM VISUALIZATION</div>
+              </div>
+              <Radio size={18} className="cyan-text" />
+            </div>
+            <div className="globe-stage">
+              <div className="globe-glow" />
+              <HolographicGlobe />
+              <div className="globe-label top-label">THRYX / CORE</div>
+              <div className="globe-label bottom-label">NEURAL NETWORK // {online ? 'ONLINE' : 'OFFLINE'}</div>
+            </div>
+            <div className="globe-footer">
+              <span><span className="tiny-dot" /> LOCAL SYSTEM</span>
+              <span>3D VISUALIZATION ACTIVE</span>
+            </div>
+          </div>
+
+          <div className="right-stack">
+            <div className="panel activity-panel">
+              <div className="panel-heading">
+                <div>
+                  <div className="panel-title">SYSTEM ACTIVITY</div>
+                  <div className="panel-subtitle">CURRENT ENVIRONMENT</div>
+                </div>
+                <Activity size={18} className="cyan-text" />
+              </div>
+              <div className="activity-list">
+                <div className="activity-item">
+                  <span className="activity-icon"><Terminal size={16} /></span>
+                  <div><b>Frontend initialized</b><small>React + TypeScript</small></div>
+                  <span className="activity-check">READY</span>
+                </div>
+                <div className="activity-item">
+                  <span className="activity-icon"><Globe size={16} /></span>
+                  <div><b>3D visualization</b><small>Three.js engine</small></div>
+                  <span className="activity-check">READY</span>
+                </div>
+                <div className="activity-item">
+                  <span className="activity-icon"><Wifi size={16} /></span>
+                  <div><b>Local AI connection</b><small>Ollama integration</small></div>
+                  <span className={online ? 'activity-check' : 'activity-wait'}>{online ? 'READY' : 'PENDING'}</span>
+                </div>
+                <div className="activity-item">
+                  <span className="activity-icon"><HardDrive size={16} /></span>
+                  <div><b>Knowledge storage</b><small>Local database</small></div>
+                  <span className={kbCount > 0 ? 'activity-check' : 'activity-wait'}>{kbCount > 0 ? 'READY' : 'PENDING'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="panel quick-panel">
+              <div className="panel-heading">
+                <div>
+                  <div className="panel-title">QUICK ACCESS</div>
+                  <div className="panel-subtitle">SYSTEM MODULES</div>
+                </div>
+                <Search size={17} className="cyan-text" />
+              </div>
+              <div className="quick-grid">
+                <button><ShieldCheck /><span>Security</span></button>
+                <button><Network /><span>Networking</span></button>
+                <button><Cpu /><span>Hardware</span></button>
+                <button><Database /><span>Knowledge</span></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <ThryxChat agents={agents} />
+        <KnowledgePanel onChanged={refreshKb} />
+
+        <footer className="main-footer">
+          <span>THRYX INTELLIGENCE SYSTEM</span>
+          <span>BUILT TO KNOW. BORN TO EVOLVE.</span>
+          <span><CircleDot size={10} /> PROTOTYPE BUILD 0.7.0</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+export default App;
